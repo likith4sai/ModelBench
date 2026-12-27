@@ -63,15 +63,39 @@ console.log(
 for (const key of ['churn', 'wine', 'housing']) {
   const r = json('data/' + key + '.results.json');
   for (const metric of Object.keys(r.results[0].mean)) {
-    const html = vm.runInNewContext(read('ui.js') + '\nbars()', {state: {r, metric}});
-    const widths = [...html.matchAll(/<i style="width:([0-9.e+-]+)%;/g)].map(m => Number(m[1]));
+    const html = vm.runInNewContext(read('ui.js') + '\nbars()', { state: { r, metric } });
+    const widths = [...html.matchAll(/<i style="width:([0-9.e+-]+)%;/g)].map((m) => Number(m[1]));
     assert.equal(widths.length, r.results.length);
-    assert.ok(widths.every(w => w >= 0 && w <= 100.00001));
-    const values = r.results.map(m => m.mean[metric]).sort((a,b) =>
-      ['mae','rmse','fit','latency'].includes(metric) ? a-b : b-a);
+    assert.ok(widths.every((w) => w >= 0 && w <= 100.00001));
+    const values = r.results
+      .map((m) => m.mean[metric])
+      .sort((a, b) => (['mae', 'rmse', 'fit', 'latency'].includes(metric) ? a - b : b - a));
     const scale = Math.max(...widths) / Math.max(...values.map(Math.abs));
-    assert.ok(widths.every((w,i) => Math.abs(w - Math.abs(values[i])*scale) < 1e-8));
-    if (metric === 'f1') assert.ok(Math.abs(widths[0] - values[0]*100) < 1e-8);
+    assert.ok(widths.every((w, i) => Math.abs(w - Math.abs(values[i]) * scale) < 1e-8));
+    if (metric === 'f1') assert.ok(Math.abs(widths[0] - values[0] * 100) < 1e-8);
   }
 }
 console.log('Verified comparison bar widths for every sample metric.');
+const ui = read('ui.js');
+const result = json('data/churn.results.json');
+const render = (expression, vars) => vm.runInNewContext(ui + '\n' + expression, vars);
+assert.ok(render('benchmarkSummary()', { state: { r: result } }).includes('Gradient Boosting'));
+assert.equal(result.manifest.engine, '1.1.0');
+for (const key of ['wine', 'housing', 'churn']) {
+  const r = json('data/' + key + '.results.json');
+  assert.equal(r.manifest.engine, '1.1.0');
+  assert.equal(r.manifest.protocol.folds, 5);
+}
+const hostile = '<img src=x onerror=alert(1)>';
+const matrixHtml = render('matrix([[1,2],[3,4]],labels)', { labels: [hostile, '&'] });
+assert.ok(!matrixHtml.includes(hostile) && matrixHtml.includes('&lt;img'));
+const imported = parseCSV(
+  Papa.unparse([[hostile, 'target'], ...Array.from({ length: 50 }, (_, i) => [String(i), 'class'])]),
+  'test.csv',
+);
+assert.equal(imported.columns[0], hostile);
+assert.throws(
+  () => parseCSV('a,b\n' + Array.from({ length: 3001 }, (_, i) => i + ',x').join('\n'), 'too-large.csv'),
+  /3,000/,
+);
+console.log('Audit checks passed: summary, versioned protocol, escaping and dataset row limits.');

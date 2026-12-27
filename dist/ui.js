@@ -117,6 +117,19 @@ function bars() {
   return `<div class="bars" style="--count:${models.length};--label:${bounded ? '3.4rem' : '5.4rem'}">
  <div class="axis">${Array.from({ length: count + 1 }, (_, i) => `<div style="left:${(100 * i) / count}%"><label>${tick(i * step + lo)}</label></div>`).join('')}</div>${html}</div>`;
 }
+function benchmarkSummary() {
+  const r = state.r,
+    m = r.results[0],
+    k = r.primary;
+  const gain = lower(k) ? r.baseline[k] - m.mean[k] : m.mean[k] - r.baseline[k];
+  const gainStr = (gain > 0 ? '+' : gain < 0 ? '−' : '') + nice(Math.abs(gain));
+  return `<section class="summary-grid" aria-label="Validation summary">
+    <div class="card summary-cell"><span class="small">Selected model</span><strong class="summary-name">${e(m.name)}</strong><span class="small">Best mean ${k === 'f1' ? 'macro F1' : 'RMSE'}</span></div>
+    <div class="card summary-cell"><span class="small">Validation ${metricNames[k]}</span><strong>${nice(m.mean[k])}</strong><span class="small">± ${nice(m.sd[k])} across 5 folds</span></div>
+    <div class="card summary-cell"><span class="small">Improvement over baseline</span><strong class="${gain > 0 ? 'positive' : ''}">${gainStr}</strong><span class="small">Baseline ${nice(r.baseline[k])} · ${lower(k) ? 'RMSE reduction' : 'macro F1 difference'}</span></div>
+    <div class="card summary-cell"><span class="small">Held-out evaluation</span><strong>${fmt(r.manifest.testRows.length, 0)} rows</strong><button data-tab="test" class="textbtn">Inspect test results</button></div>
+  </section>`;
+}
 function chartFrame() {
   const r = state.r,
     cls = r.labels.length > 0,
@@ -166,7 +179,7 @@ function drawPlot() {
   observer = new ResizeObserver(() => {
     const w = el.clientWidth,
       h = el.clientHeight;
-    if (w < 40 || h < 40) return;
+    if (w < 95 || h < 70) return;
     const points = bin ? null : model.predictions,
       all = points?.flat();
     const min = bin ? 0 : Math.min(...all),
@@ -240,7 +253,7 @@ function leaderboard() {
      return `<tr data-model="${i}" class="${i === 0 ? 'winner' : ''}"><td class="rank">${i + 1}</td><td><button class="mname">${marker(i)}${m.name}${!i ? '<span class="tag">' + icon('cup') + 'Best</span>' : ''}</button></td>${keys.map((k) => `<td title="Fold SD ${show(m.sd[k], k)}" class="${k === r.primary ? 'strong' : ''}">${show(m.mean[k], k)}</td>`).join('')}<td>${icon('right', 'chev')}</td></tr>`;
    })
    .join('')}</tbody></table></div>
- <div class="note">Ranked by ${r.labels.length ? 'mean macro F1 (higher is better)' : 'mean RMSE (lower is better)'}. ${r.labels.length ? 'Majority-class' : 'Mean-prediction'} baseline · ${nice(r.baseline[r.primary])}. Select a model for fold scores.</div>`;
+ <div class="note">Rank reflects ${r.labels.length ? 'mean macro F1 (higher is better)' : 'mean RMSE (lower is better)'}. ${r.labels.length ? 'Majority-class' : 'Mean-prediction'} baseline · ${nice(r.baseline[r.primary])}. Select a model for fold scores.</div>`;
 }
 function stats(obj) {
   return (
@@ -293,7 +306,12 @@ function profile() {
     missing += vals.length - clean.length;
     const num =
       clean.length > 0 &&
-      clean.every((x) => Number.isFinite(+x)) &&
+      clean.every(
+        (x) =>
+          /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(x) &&
+          Number.isFinite(+x) &&
+          Math.abs(+x) <= 1e12,
+      ) &&
       !(col === cfg.target && r.labels.length);
     let bins, detail;
     if (num) {
@@ -310,7 +328,7 @@ function profile() {
       const list = [...c].sort((a, b) => b[1] - a[1]).slice(0, 10);
       bins = list.map((a) => a[1]);
       detail = list.length
-        ? e(list[0][0]).slice(0, 50) + ' (' + fmt((list[0][1] * 100) / clean.length, 1) + '%)'
+        ? e(list[0][0].slice(0, 50)) + ' (' + fmt((list[0][1] * 100) / clean.length, 1) + '%)'
         : '—';
     }
     const role = col === cfg.target ? 'Target' : cfg.features.includes(col) ? 'Feature' : 'Excluded';

@@ -505,7 +505,7 @@ select {
   flex-shrink: 0;
 }
 .bar:hover i {
-  opacity: .82;
+  opacity: 0.82;
 }
 .axis {
   grid-column: 2;
@@ -1402,5 +1402,60 @@ progress {
   }
   .tag {
     display: none;
+  }
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1.1fr 1fr;
+  gap: 12px;
+  margin: 23px 0 0;
+}
+.summary-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 17px;
+}
+.summary-cell strong {
+  font-size: 1.4rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+.summary-cell .summary-name {
+  font-size: 1.2rem;
+  line-height: 1.75rem;
+}
+.summary-cell .positive {
+  color: var(--good);
+}
+.summary-cell .textbtn {
+  align-self: flex-start;
+  font-size: 0.82rem;
+}
+.summary-grid + .charts {
+  margin-top: 18px;
+}
+@media (max-width: 880px) {
+  .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 500px) {
+  .summary-grid {
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .summary-cell {
+    padding: 11px;
+  }
+  .summary-cell strong {
+    font-size: 1.1rem;
+  }
+  .summary-cell .summary-name {
+    font-size: 0.98rem;
+    line-height: 1.4;
   }
 }

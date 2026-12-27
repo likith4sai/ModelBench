@@ -11,7 +11,7 @@ from collections import Counter
 import numpy as np
 import scipy
 import sklearn
-from sklearn.compose import ColumnTransformer
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import (
     GradientBoostingClassifier,
@@ -43,7 +43,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 FOLDS = 5
 CLOCK = time.perf_counter
 
@@ -99,7 +99,19 @@ def candidates(cls, seed):
             DecisionTreeRegressor(max_depth=6, min_samples_leaf=3, random_state=seed),
         ),
         "knn": ("K-Nearest Neighbors", KNeighborsRegressor(n_neighbors=9, n_jobs=1)),
-        "other": ("Support Vector Regression", SVR(C=10.0)),
+        "other": (
+            "Support Vector Regression",
+            TransformedTargetRegressor(
+                regressor=SVR(C=10.0), transformer=StandardScaler()
+            ),
+        ),
+    }
+
+
+def params_for(estimator):
+    return {
+        key: repr(value) if isinstance(value, sklearn.base.BaseEstimator) else value
+        for key, value in estimator.get_params().items()
     }
 
 
@@ -160,6 +172,15 @@ def prepare(request):
                 "Regression needs a varying numeric target with finite values up to 1 trillion in magnitude."
             )
         y = np.asarray(y, dtype=float)
+    if any(
+        not isinstance(v, str) or "\0" in v
+        for row in rows
+        for v in row
+        if v is not None
+    ):
+        raise ValueError(
+            "Cells must contain text or missing values without null bytes."
+        )
     indices = [cols.index(c) for c in selected]
     X = np.asarray(
         [[np.nan if row[k] is None else row[k] for k in indices] for row in rows],
@@ -171,6 +192,18 @@ def prepare(request):
         distinct = set(nonempty)
         if not distinct:
             raise ValueError(f"Exclude the empty feature “{col}”.")
+
+        def float_text(v):
+            try:
+                float(v)
+                return True
+            except ValueError:
+                return False
+
+        if all(map(float_text, distinct)) and not all(map(number, distinct)):
+            raise ValueError(
+                f"“{col}” contains non-finite numbers or numbers outside ±1 trillion."
+            )
         if len(distinct) > 32 and not all(map(number, distinct)):
             raise ValueError(
                 f"Exclude “{col}” or reduce it to 32 categories. Check for IDs and invalid numeric values."
@@ -206,6 +239,19 @@ def pipeline(X_train, estimator):
         and any(isinstance(v, str) for v in col)
     ]
     categorical = [j for j in range(X_train.shape[1]) if j not in numeric]
+    # Remove no columns automatically. Reject a training partition with no usable
+    # variation (median imputation cannot make a constant numeric field informative).
+    varying = any(
+        len({float(v) for v in X_train[:, j] if isinstance(v, str)}) > 1
+        for j in numeric
+    ) or any(
+        len({v if isinstance(v, str) else None for v in X_train[:, j]}) > 1
+        for j in categorical
+    )
+    if not varying:
+        raise ValueError(
+            "At least one input feature must vary within each training partition."
+        )
     if len(numeric) + sum(len(set(X_train[:, j])) for j in categorical) > 180:
         raise ValueError(
             "Too many encoded features. Exclude high-cardinality columns or reduce categories."
@@ -225,7 +271,7 @@ def pipeline(X_train, estimator):
                 make_pipeline(
                     SimpleImputer(
                         strategy="constant",
-                        fill_value="(missing)",
+                        fill_value="\0",
                         keep_empty_features=True,
                     ),
                     OneHotEncoder(handle_unknown="ignore", sparse_output=False),
@@ -238,6 +284,10 @@ def pipeline(X_train, estimator):
 
 
 def evaluate(y, pred, prob=None):
+    if not np.isfinite(pred if prob is None else prob).all():
+        raise ValueError(
+            "A model produced non-finite predictions. Check feature variation or exclude that model."
+        )
     if prob is None:
         return dict(
             rmse=root_mean_squared_error(y, pred),
@@ -272,7 +322,7 @@ def run(req, report=lambda *args: None):
         or len(set(chosen)) != len(chosen)
     ):
         raise ValueError("Select at least two different estimators.")
-    params = {k: available[k][1].get_params() for k in chosen}
+    params = {k: params_for(available[k][1]) for k in chosen}
     primary = "f1" if cls else "rmse"
     baseline = (
         DummyClassifier(strategy="prior") if cls else DummyRegressor(strategy="mean")
@@ -287,6 +337,26 @@ def run(req, report=lambda *args: None):
         )
     results = []
     issues = []
+
+    # Check normalized selected inputs and labels on the actual splits. This catches
+    # repeated modelling records masked by excluded columns (for example unique IDs).
+    # Preserve CSV text when checking repeated rows. No assumptions about IDs.
+    def record(i):
+        return (*[v if isinstance(v, str) else None for v in X[i]], y[i])
+
+    records = [record(i) for i in range(len(y))]
+
+    def overlap(tr, va):
+        seen = {records[j] for j in tr}
+        return sum(records[i] in seen for i in va)
+
+    repeated_test = overlap(training, test)
+    repeated_cv = sum(overlap(tr, va) for tr, va in folds)
+    if repeated_test or repeated_cv:
+        issues.append(
+            f"Identical selected inputs and targets cross splits ({repeated_cv} validation rows, "
+            f"{repeated_test} test rows). If these are repeated observations, remove duplicates or use a group-aware split before trusting scores."
+        )
     for num, key in enumerate(chosen):
         name, est = available[key]
         scores = []
@@ -339,9 +409,13 @@ def run(req, report=lambda *args: None):
     results.sort(key=lambda m: ((-1 if cls else 1) * m["mean"][primary], m["id"]))
     best = results[0]
     report("Evaluating the winner", len(chosen) * FOLDS, len(chosen) * FOLDS + 2)
-    final = pipeline(X[training], available[best["id"]][1]).fit(
-        X[training], y[training]
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ConvergenceWarning)
+        final = pipeline(X[training], available[best["id"]][1]).fit(
+            X[training], y[training]
+        )
+        if any(issubclass(w.category, ConvergenceWarning) for w in caught):
+            issues.append(f"{best['name']} did not converge during the final refit.")
     pred = final.predict(X[test])
     hold = dict(
         scores=evaluate(y[test], pred, final.predict_proba(X[test]) if cls else None)
@@ -390,6 +464,14 @@ def run(req, report=lambda *args: None):
         testRows=test.tolist(),
         trainRows=training.tolist(),
         config={k: v for k, v in req.items() if k != "data"},
+        protocol={
+            "folds": FOLDS,
+            "testFraction": 0.2,
+            "selectionMetric": primary,
+            "permutationRepeats": 3,
+            "duplicateValidationRows": int(repeated_cv),
+            "duplicateTestRows": int(repeated_test),
+        },
     )
     return dict(
         name=data["name"],

@@ -12,6 +12,8 @@ const sections = [
 ];
 const state = { page: 'overview', history: [], dark: false },
   modal = $('#modal');
+const HISTORY_LIMIT = 10;
+let fileToken = 0;
 let draft,
   worker,
   runTimer,
@@ -90,6 +92,7 @@ function navigate(page) {
   state.page = page;
   header();
   window.scrollTo(0, 0);
+  if (page !== 'overview') ++loadingToken;
   if (page === 'method') return methodology();
   if (page === 'history') return historyPage();
   if (!state.r) return loadSample('churn');
@@ -121,6 +124,7 @@ function navigate(page) {
    .join('')}</div></div>
  <button class="btn primary" data-action="new">${icon('plus')}New benchmark</button></div></div>
  ${r.issues.map((t) => '<p class="alert">' + e(t) + '</p>').join('')}
+ ${benchmarkSummary()}
  ${chartFrame()}<div class="card"><div class="tabs" role="group" aria-label="Results views">
  ${sections.map(([id, t, i]) => `<button data-tab="${id}">${icon(i)}${t}</button>`).join('')}</div><section id="panel"></section></div>
  <footer><span>${current.sample ? 'Saved sample · ' + (data.key === 'wine' ? 'UCI Wine' : 'Synthetic data') : 'Run ' + current.id + ' · ' + e(current.time)} · scikit-learn ${e(r.manifest.sklearn)}</span>
@@ -130,7 +134,7 @@ function navigate(page) {
 }
 function panel(tab) {
   state.tab = tab;
-  $$('[data-tab]').forEach((b) => {
+  $$('.tabs [data-tab]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
   });
@@ -138,7 +142,7 @@ function panel(tab) {
 }
 function historyPage() {
   $('#main').innerHTML =
-    `<div class="split headline"><div><h1>Run history</h1><p class="sub">Runs stay in this tab until it closes or reloads.</p></div><button class="btn primary" data-action="new">${icon('plus')}New benchmark</button></div>
+    `<div class="split headline"><div><h1>Run history</h1><p class="sub">The last 10 completed runs stay in this tab until it closes or reloads. Export results you want to keep.</p></div><button class="btn primary" data-action="new">${icon('plus')}New benchmark</button></div>
  <div class="card block"><div class="cardhead content" style="margin:0"><h2>This session</h2>${state.history.length ? '<button data-action="clear">' + icon('clear') + 'Clear history</button>' : ''}</div>
  ${
    state.history.length
@@ -159,20 +163,20 @@ function methodology() {
  <p>Regression ranks by mean root mean squared error (RMSE). MAE reports average absolute error in target units. R² can be negative. The reference model predicts the training majority class or training mean.</p>
  <p>The winner is refitted using all training rows, then evaluated on the held-out rows. Exact ties use the estimator ID in alphabetical order. Sorting columns and changing charts never change the winner. Fold variation is descriptive, not a confidence interval. Reusing the test score for tuning invalidates it as an independent estimate.</p>
  <h3>Preparing features</h3>
- <p>Within each training fold the pipeline identifies numeric fields, imputes medians and standardizes them. Categorical fields use a missing category and one-hot encoding. New categories at evaluation time produce zeros. Exclude identifiers, target proxies and fields that only become available after the outcome.</p>
+ <p>Within each training fold the pipeline identifies numeric fields, imputes medians and standardizes them. Categorical fields use a missing category and one-hot encoding. Missing values have their own reserved category. New categories at evaluation time produce zeros. Support Vector Regression standardizes the target within each fit and converts predictions back to the original units. Exclude identifiers, target proxies and fields that only become available after the outcome.</p>
  <h3>Importance and timing</h3>
  <p>Permutation importance shuffles one test feature at a time, three times, after selection. Correlated features can mask each other. Importance does not establish causation. Fit time includes preprocessing. Inference is batch prediction time divided by row count, excluding probability calculation. Hardware and warm-up affect both.</p>
  <h3>Data and reproducibility</h3>
  <p>Training runs in a Web Worker with Pyodide 0.28.3 and scikit-learn 1.7.0. CSV content is processed in this tab. Export JSON to retain metrics, settings, row indices and a SHA-256 digest of the normalized table. Reuse the original input and row order to repeat a run. The JSON includes class labels and, for regression, target values and predictions. Treat exports as private.</p>
  <p>Sample scores come from saved runs of the same Python engine under Node.js with Pyodide. Timings reflect that environment. Customer churn and House prices are simulated. Wine is the S. Aeberhard, D. Coomans and O. Vel <a href="https://doi.org/10.24432/C5PC7J" target="_blank" rel="noopener">UCI Wine dataset</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> with class names adapted for display.</p>
- <p><a href="https://scikit-learn.org/stable/modules/cross_validation.html" target="_blank" rel="noopener">Cross-validation guide</a> · <a href="notices/index.html" target="_blank" rel="noopener">Software notices</a></p></article>`;
+ <p><a href="https://github.com/likith4sai/ModelBench" target="_blank" rel="noopener">Source on GitHub</a> · <a href="https://scikit-learn.org/stable/modules/cross_validation.html" target="_blank" rel="noopener">Cross-validation guide</a> · <a href="notices/index.html" target="_blank" rel="noopener">Software notices</a></p></article>`;
 }
 function showHelp(k) {
   const r = state.r;
   const help = {
     local: [
       'In-browser processing',
-      'Uploaded tables stay in this tab. Starting a new run loads about 36 MB of Python and machine learning packages on first use. The samples are saved results. New runs use your device’s CPU and memory. Refreshing clears your runs.',
+      'Uploaded tables stay in this tab. Starting a new run loads about 36 MB of Python and machine learning packages on first use. The samples are saved results. New runs use your device’s CPU and memory. The last 10 completed runs are kept in memory. Refreshing clears them.',
     ],
     bars: [
       'Model comparison',
@@ -205,7 +209,7 @@ function settings() {
   popup(
     'Run configuration',
     `<div class="content prose"><h3 class="wrap">${e(r.name)} · ${e(c.task)}</h3><p class="wrap">${e(r.manifest.source)}</p>
- <p class="wrap">Target · ${e(c.target)}<br>Seed · ${c.seed}<br>Training rows · ${r.manifest.trainRows.length}<br>Test rows · ${r.manifest.testRows.length}</p><p class="wrap">Features · ${e(c.features.join(', '))}</p><p>${e(r.runtime)}<br>Python ${r.manifest.python} · scikit-learn ${r.manifest.sklearn} · NumPy ${r.manifest.numpy}</p>
+ <p class="wrap">Target · ${e(c.target)}<br>Seed · ${c.seed}<br>Training rows · ${r.manifest.trainRows.length}<br>Test rows · ${r.manifest.testRows.length}</p><p class="wrap">Features · ${e(c.features.join(', '))}</p><p>${e(r.runtime)}<br>Engine ${e(r.manifest.engine)} · Python ${r.manifest.python} · scikit-learn ${r.manifest.sklearn} · NumPy ${r.manifest.numpy}</p>
  <p>Normalized dataset SHA-256</p><code>${r.manifest.datasetSha256}</code><details><summary>Estimator settings</summary><pre>${e(JSON.stringify(r.manifest.params, null, 2))}</pre></details></div><div class="dfoot"><button class="btn" data-action="json">Export JSON</button><button class="btn primary" data-action="new">Repeat or edit</button></div>`,
   );
 }
@@ -383,15 +387,19 @@ function parseCSV(text, name) {
 }
 async function readFile(f) {
   if (!f) return;
-  const active = draft;
+  const active = draft,
+    token = ++fileToken;
   try {
+    $('#form [type=submit]').disabled = true;
     if (f.size > 2000000) throw Error('Choose a CSV file smaller than 2 MB.');
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer());
-    if (active !== draft || !modal.open || !$('#form')) return;
+    if (active !== draft || token !== fileToken || !modal.open || !$('#form')) return;
     setup(parseCSV(raw, f.name), false);
   } catch (err) {
-    if ($('#error'))
+    if (active === draft && token === fileToken && $('#error')) {
       $('#error').textContent = err instanceof TypeError ? 'Use a UTF-8 CSV file.' : err.message;
+      $('#form [type=submit]').disabled = false;
+    }
   }
 }
 function stopWorker() {
@@ -414,6 +422,7 @@ function launch() {
     models: checked('models'),
     seed: Number($('#seed').value),
   };
+  if ($('#form [type=submit]').disabled) return;
   if (req.models.length < 2 || !req.features.length) {
     $('#error').textContent = 'Select at least two models and one input feature.';
     return;
@@ -471,6 +480,7 @@ function launch() {
         }),
       };
       state.history.unshift(run);
+      if (state.history.length > HISTORY_LIMIT) state.history.length = HISTORY_LIMIT;
       modal.close();
       modal.innerHTML = '';
       draft = null;
@@ -538,7 +548,12 @@ document.addEventListener('click', (ev) => {
   if (d.page) return navigate(d.page);
   if (d.sample) return loadSample(d.sample);
   if (d.run) return openRun(state.history.find((r) => r.id === Number(d.run)));
-  if (d.tab) return panel(d.tab);
+  if (d.tab) {
+    panel(d.tab);
+    if (elem.closest('.summary-grid'))
+      $('#panel').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return;
+  }
   if (d.sort) {
     state.dir = d.sort === state.sort ? -state.dir : lower(d.sort) ? 1 : -1;
     state.sort = d.sort;
@@ -567,18 +582,26 @@ document.addEventListener('change', async (ev) => {
       draft.task = v;
       models(checked('models'));
       break;
-    case 'target':
+    case 'target': {
+      const selected = checked('features');
       draft.target = v;
-      features();
+      features(selected.filter((f) => f !== v));
       break;
+    }
     case 'source': {
-      const old = draft;
+      const old = draft,
+        token = ++fileToken;
       $('#form [type=submit]').disabled = true;
       try {
+        if (v === (old.data.key || 'csv')) {
+          $('#form [type=submit]').disabled = false;
+          return;
+        }
         const d = await getJSON(v);
-        if (old === draft && modal.open && $('#source')?.value === v) setup(d, false);
+        if (old === draft && token === fileToken && modal.open && $('#source')?.value === v)
+          setup(d, false);
       } catch {
-        if ($('#error') && old === draft) {
+        if ($('#error') && old === draft && token === fileToken) {
           $('#source').value = draft.data.key || 'csv';
           $('#form [type=submit]').disabled = false;
           $('#error').textContent = 'Could not load the dataset.';
