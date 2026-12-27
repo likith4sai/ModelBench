@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ModelBench · Compare machine learning models</title>
+    <meta
+      name="description"
+      content="Run tabular classification and regression benchmarks in your browser. Compare validation scores and test the winner on unseen data."
+    />
+    <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+    <link rel="preload" as="font" type="font/woff2" href="assets/inter.woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="assets/papaparse.min.js"></script>
+    <script defer src="ui.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to results</a>
+    <header id="top"></header>
+    <main id="main" tabindex="-1"><div class="loading">Opening benchmark…</div></main>
+    <dialog id="modal" aria-labelledby="dialogHead"></dialog>
+    <div id="toast" role="status"></div>
+    <noscript>Enable JavaScript to open ModelBench.</noscript>
+  </body>
+</html>
